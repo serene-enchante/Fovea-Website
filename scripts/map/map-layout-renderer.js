@@ -370,7 +370,7 @@ export async function renderMapLayoutCanvas({
     if (hasSpecificZone) {
         ctx.fillStyle = "#dc2626";
         ctx.font = "bold 50px system-ui, -apple-system, sans-serif";
-        const selectedZone = geojsonOverlay?.features?.find(feature =>
+        const selectedZone = overlayGeojson?.features?.find(feature =>
             feature.properties?.zid && normalizeZoneId(feature.properties.zid) === normalizeZoneId(featureId)
         );
         const subTitleText = selectedZone?.properties?.name === 'Unincorporated Areas'
