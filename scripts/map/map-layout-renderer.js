@@ -284,7 +284,8 @@ export async function renderMapLayoutCanvas({
             0
         ],
         modelTiepoint: [mapX, mapY, 0, mapGeoReference.minX, mapGeoReference.maxY, 0],
-        projectedCrs: mapGeoReference.projectedCrs
+        projectedCrs: mapGeoReference.projectedCrs,
+        mapFrame: { x: mapX, y: mapY, width: mapW, height: mapH }
     };
 
     // Background for map box (clean off-white for topo rendering)

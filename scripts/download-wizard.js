@@ -1,6 +1,6 @@
 import { renderMapLayoutCanvas } from './map/map-rendering.js';
 import { loadJsPdfLibrary, loadJsZipLibrary } from './map/map-vendor-loader.js';
-import { canvasToTiffBlob } from './services/format-converters.js';
+import { canvasToPdfBlob, canvasToTiffBlob } from './services/format-converters.js';
 import { geojsonToGpx, geojsonToKml } from './services/download-wizard-formatters.js';
 import { geojsonToShapefileFiles, zipShapefileFiles } from './services/shapefile-exporter.js';
 import { APP_INSTRUCTION_CONFIGS, COUNT_CIRCLES } from './config/download-wizard-config.js';
@@ -319,20 +319,7 @@ async function generateGeoPdfBlob(targetBtn = null, silent = false) {
             } catch {}
         }
         if (jsPDF) {
-            const pdf = new jsPDF({
-                orientation: "landscape",
-                unit: "mm",
-                format: "a4"
-            });
-            const imgData = canvas.toDataURL("image/jpeg", 0.92);
-            pdf.addImage(imgData, "JPEG", 0, 0, 297, 210);
-            pdf.setProperties({
-                title: filename.replace(/\.pdf$/i, ""),
-                subject: "GeoPDF Map Layout Export - Esri Topo Basemap",
-                keywords: "GeoPDF, GIS, Map, Esri Topo, Fovea",
-                creator: "Fovea Web Map Layout Engine"
-            });
-            return { blob: pdf.output("blob"), filename };
+            return { blob: canvasToPdfBlob(canvas, jsPDF, { filename }), filename };
         } else {
             return new Promise((resolve) => {
                 canvas.toBlob((blob) => {

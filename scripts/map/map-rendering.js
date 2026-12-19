@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { canvasToTiffBlob } from '../services/format-converters.js';
+import { canvasToPdfBlob, canvasToTiffBlob } from '../services/format-converters.js';
 import { CIRCLE_ID } from '../config/app-config.js';
 import { showToast } from '../components/toast-view.js';
 import { renderMapLayoutCanvas } from './map-layout-renderer.js';
@@ -193,23 +193,7 @@ export async function downloadGeoPdf(filename, triggerButton = null) {
             } catch {}
         }
         if (jsPDF) {
-            const pdf = new jsPDF({
-                orientation: "landscape",
-                unit: "mm",
-                format: "a4"
-            });
-            
-            const imgData = canvas.toDataURL("image/jpeg", 0.92);
-            pdf.addImage(imgData, "JPEG", 0, 0, 297, 210);
-            
-            pdf.setProperties({
-                title: filename.replace(/\.pdf$/, ""),
-                subject: "GeoPDF Map Layout Export - Esri Topo Basemap",
-                keywords: "GeoPDF, GIS, Map, Esri Topo, Fovea",
-                creator: "Fovea Web Map Layout Engine"
-            });
-
-            const pdfBlob = pdf.output("blob");
+            const pdfBlob = canvasToPdfBlob(canvas, jsPDF, { filename });
             triggerDirectDownload(pdfBlob, filename);
             showToast(`Exported ${filename}`);
         } else {

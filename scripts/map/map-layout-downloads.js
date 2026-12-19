@@ -1,4 +1,5 @@
 import { loadJsPdfLibrary } from './map-vendor-loader.js';
+import { canvasToPdfBlob } from '../services/format-converters.js';
 
 export function createMapLayoutDownloadActions({
     hasCachedLayout,
@@ -27,15 +28,8 @@ export function createMapLayoutDownloadActions({
         const jsPDF = await getJsPdfConstructor();
 
         if (jsPDF) {
-            const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-            pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 297, 210);
-            pdf.setProperties({
-                title: filename.replace(/\.pdf$/, ''),
-                subject: 'GeoPDF Map Layout Export - Esri Topo Basemap',
-                keywords: 'GeoPDF, GIS, Map, Esri Topo, Fovea',
-                creator: 'Fovea Web Map Layout Engine'
-            });
-            await shareFile(null, pdf.output('blob'), filename, triggerButton);
+            const pdfBlob = canvasToPdfBlob(canvas, jsPDF, { filename });
+            await shareFile(null, pdfBlob, filename, triggerButton);
             notify(`Exported ${filename}`);
             return;
         }

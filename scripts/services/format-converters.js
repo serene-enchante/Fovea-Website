@@ -238,3 +238,132 @@ export function canvasToTiffBlob(canvas, geoReference = canvas.geoReference) {
 
     return new Blob([buffer], { type: "image/tiff" });
 }
+
+const WEB_MERCATOR_RADIUS = 6378137;
+const EPSG_3857_WKT = 'PROJCS["WGS 84 / Pseudo-Mercator",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4326"]],PROJECTION["Mercator_1SP"],PARAMETER["central_meridian",0],PARAMETER["scale_factor",1],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],EXTENSION["PROJ4","+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs"],AUTHORITY["EPSG","3857"]]';
+
+function webMercatorToWgs84(x, y) {
+    return {
+        lng: (x / WEB_MERCATOR_RADIUS) * (180 / Math.PI),
+        lat: (2 * Math.atan(Math.exp(y / WEB_MERCATOR_RADIUS)) - Math.PI / 2) * (180 / Math.PI)
+    };
+}
+
+function resolveGeoPdfMetadata(canvas, geoReference) {
+    if (
+        !geoReference
+        || !Array.isArray(geoReference.modelPixelScale)
+        || geoReference.modelPixelScale.length < 2
+        || !geoReference.modelPixelScale.slice(0, 2).every(v => Number.isFinite(v) && v > 0)
+        || !Array.isArray(geoReference.modelTiepoint)
+        || geoReference.modelTiepoint.length < 5
+        || !geoReference.modelTiepoint.slice(0, 5).every(Number.isFinite)
+        || geoReference.projectedCrs !== 3857
+        || !Number.isFinite(canvas?.width) || canvas.width <= 0
+        || !Number.isFinite(canvas?.height) || canvas.height <= 0
+    ) {
+        return null;
+    }
+
+    const [scaleX, scaleY] = geoReference.modelPixelScale;
+    const [tiePxX, tiePxY, , tieMapX, tieMapY] = geoReference.modelTiepoint;
+    const frame = geoReference.mapFrame;
+    const hasFrame = Boolean(
+        frame
+        && Number.isFinite(frame.x) && Number.isFinite(frame.y)
+        && Number.isFinite(frame.width) && frame.width > 0
+        && Number.isFinite(frame.height) && frame.height > 0
+    );
+    const frameX = hasFrame ? frame.x : 0;
+    const frameY = hasFrame ? frame.y : 0;
+    const frameW = hasFrame ? frame.width : canvas.width;
+    const frameH = hasFrame ? frame.height : canvas.height;
+
+    const minX = tieMapX + (frameX - tiePxX) * scaleX;
+    const maxX = tieMapX + (frameX + frameW - tiePxX) * scaleX;
+    const maxY = tieMapY - (frameY - tiePxY) * scaleY;
+    const minY = tieMapY - (frameY + frameH - tiePxY) * scaleY;
+
+    return {
+        frameX,
+        frameY,
+        frameW,
+        frameH,
+        sw: webMercatorToWgs84(minX, minY),
+        nw: webMercatorToWgs84(minX, maxY),
+        ne: webMercatorToWgs84(maxX, maxY),
+        se: webMercatorToWgs84(maxX, minY)
+    };
+}
+
+/**
+ * Attach ISO 32000-2 / Adobe Geospatial PDF viewport metadata to a jsPDF document.
+ *
+ * @param {object} pdf - jsPDF instance
+ * @param {HTMLCanvasElement} canvas - Rendered layout canvas
+ * @param {object} [geoReference] - Georeference metadata from renderMapLayoutCanvas
+ */
+export function attachPdfGeoReference(pdf, canvas, geoReference = canvas?.geoReference) {
+    const geo = resolveGeoPdfMetadata(canvas, geoReference);
+    if (
+        !geo
+        || typeof pdf?.internal?.events?.subscribe !== "function"
+        || typeof pdf?.internal?.write !== "function"
+        || typeof pdf?.internal?.pageSize?.getWidth !== "function"
+        || typeof pdf?.internal?.pageSize?.getHeight !== "function"
+        || !Number.isFinite(pdf?.internal?.scaleFactor)
+    ) {
+        return;
+    }
+
+    const pageW = pdf.internal.pageSize.getWidth() * pdf.internal.scaleFactor;
+    const pageH = pdf.internal.pageSize.getHeight() * pdf.internal.scaleFactor;
+    const llx = (geo.frameX / canvas.width) * pageW;
+    const urx = ((geo.frameX + geo.frameW) / canvas.width) * pageW;
+    const ury = pageH - (geo.frameY / canvas.height) * pageH;
+    const lly = pageH - ((geo.frameY + geo.frameH) / canvas.height) * pageH;
+    const gpts = [
+        geo.sw.lat, geo.sw.lng,
+        geo.nw.lat, geo.nw.lng,
+        geo.ne.lat, geo.ne.lng,
+        geo.se.lat, geo.se.lng
+    ].join(" ");
+
+    pdf.internal.events.subscribe("putPage", (info) => {
+        if (info?.pageNumber !== 1) return;
+        pdf.internal.write(
+            `/VP [ << /Type /Viewport /BBox [ ${llx.toFixed(4)} ${lly.toFixed(4)} ${urx.toFixed(4)} ${ury.toFixed(4)} ] /Name (Map) `
+            + `/Measure << /Type /Measure /Subtype /GEO /Bounds [ 0 0 0 1 1 1 1 0 ] `
+            + `/GPTS [ ${gpts} ] /LPTS [ 0 0 0 1 1 1 1 0 ] `
+            + `/GCS << /Type /PROJCS /EPSG 3857 /WKT (${EPSG_3857_WKT}) >> `
+            + `/PDU [ /M /SQM /DEG ] >> >> ]`
+        );
+    });
+}
+
+/**
+ * Convert a rendered layout canvas to a georeferenced PDF Blob via jsPDF.
+ *
+ * @param {HTMLCanvasElement} canvas
+ * @param {Function} JsPdfConstructor
+ * @param {object} [options]
+ * @param {string} [options.filename]
+ * @param {object} [options.geoReference]
+ * @returns {Blob}
+ */
+export function canvasToPdfBlob(canvas, JsPdfConstructor, { filename = "map.pdf", geoReference = canvas?.geoReference } = {}) {
+    const pdf = new JsPdfConstructor({
+        orientation: "landscape",
+        unit: "mm",
+        format: "a4"
+    });
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 297, 210);
+    attachPdfGeoReference(pdf, canvas, geoReference);
+    pdf.setProperties({
+        title: filename.replace(/\.pdf$/i, ""),
+        subject: "GeoPDF Map Layout Export - Esri Topo Basemap",
+        keywords: "GeoPDF, GIS, Map, Esri Topo, Fovea",
+        creator: "Fovea Web Map Layout Engine"
+    });
+    return pdf.output("blob");
+}
